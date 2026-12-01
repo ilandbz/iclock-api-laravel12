@@ -6,68 +6,52 @@ Este documento define la arquitectura, reglas de negocio y detalles de bajo nive
 
 ## 1. Propósito del Proyecto
 
-`iclock-api` es una aplicación cliente desarrollada en **Laravel 13 (PHP 8.3+)** que corre localmente en las sedes donde se encuentran los relojes biométricos **ZKTeco**. Su objetivo es:
-1. Extraer marcaciones del reloj biométrico físico por red local (`UDP` o `TCP`, puerto `4370`).
-2. Guardar las marcaciones en una base de datos MySQL local (`biometrico_local`, tabla `marcaciones`) y respaldar archivos `.dat` en `storage/app/marcaciones`.
-3. Sincronizar las marcaciones hacia el servidor central en la nube (`ASISTENCIA_API_URL/api/guardar-marcaciones-lote`).
-4. Ofrecer una interfaz web rápida para consultar versión/estado del equipo, listar usuarios, listar marcaciones en memoria, modificar el `userid` (DNI) o nombre de un usuario sin perder sus huellas, y exportar archivos `{SERIAL}_attlog.dat`.
+`iclock-api` es una aplicación cliente y receptor **ADMS/PUSH** en **Laravel 13 (PHP 8.3+)** que corre en sedes con relojes biométricos **ZKTeco** de múltiples modelos (**uFace 800**, **uFace 800 Plus**, **SpeedFace**, **MB160/360**, **K40**, **X628**, etc.). Sus responsabilidades son:
+1. Extraer marcaciones por red local (`TCP`/`UDP` puerto `4370`) o recibirlas en tiempo real vía **ADMS HTTP PUSH** (`/iclock/cdata`).
+2. Guardarlas en MySQL local (`biometrico_local`, tabla `marcaciones`) con respaldo `.dat` en `storage/app/marcaciones` (disco `marcaciones`).
+3. Sincronizar registros pendientes (`sincronizado_at IS NULL`) hacia `${ASISTENCIA_API_URL}/api/guardar-marcaciones-lote` en lotes de 1,000.
+4. Proveer panel web para consultar estado/driver del reloj, listar usuarios/marcaciones, editar `userid`/nombre in-place sin perder huellas y exportar `{SERIAL}_attlog.dat`.
 
 ---
 
 ## 2. Mapa de Archivos Clave
 
-- **`config/zkteco.php`**: Configuración central del biométrico (`ip`, `port`, `protocol`, `establecimiento_master`, `timeout`, `admin_key`).
-- **`app/Models/Marcacion.php`**: Modelo Eloquent de la tabla `marcaciones` que consume `MarcacionTrait`.
-- **`app/Http/Traits/MarcacionTrait.php`**: Núcleo de la lógica de negocio y comunicación con el reloj biométrico y sincronización a la nube.
-- **`app/Http/Controllers/Api/ZKLibraryController.php`**: Controlador principal que atiende tanto las rutas web como los endpoints bajo `/api/biometrico/*`.
-- **`app/ZKService/ZKLibrary.php`**: Librería propia para comunicación ZKTeco (usada cuando `ESTABLECIMIENTO_MASTER=false`).
-- **`vendor/rats/zkteco/src/Lib/ZKTeco.php`**: Librería de terceros usada cuando `ESTABLECIMIENTO_MASTER=true`.
-- **`resources/views/layouts/app.blade.php`**: Layout principal con Bootstrap 5.3, FontAwesome 6.5, SweetAlert2 y selector de tema claro/oscuro.
-- **`resources/views/info.blade.php`**: Vista unificada para las pestañas `Versión / Info`, `Usuarios`, `Marcaciones` y `Editar Usuario / Exportar .DAT`, además de la pantalla de diagnóstico rápido cuando no hay conexión.
-- **`resources/views/welcome.blade.php`**: Vista de inicio para guardar y sincronizar marcaciones por rango de fechas.
-- **`resources/views/eliminardata.blade.php`**: Vista para limpiar las marcaciones almacenadas en el reloj biométrico.
+- **`config/zkteco.php`**: Configuración multi-driver (`auto`, `universal_tcp`, `universal_udp`, `rats_udp`, `zklibrary_tcp`, `zklibrary_udp`), `comm_key`, autodetección de paquetes, ADMS y soporte multi-dispositivo (`devices`).
+- **`app/Services/Biometric/Contracts/BiometricDriverInterface.php`**: Contrato común para todos los drivers.
+- **`app/Services/Biometric/Protocol/ZKTecoProtocol.php`**: Utilidades binarias puras (checksum, headers UDP/TCP, `makeCommKey` para `CMD_AUTH 1102`, decodificación 40/16/8 bytes y 72/28 bytes, payload `CMD_SET_USER`).
+- **`app/Services/Biometric/Drivers/ZKTecoUniversalDriver.php`**: Driver universal PHP 8.3+ (TCP y UDP, Comm Key, `1503/1504/1502`, autodetección de tamaños).
+- **`app/Services/Biometric/Drivers/RatsUdpDriver.php`**: Adaptador sobre `Rats\Zkteco\Lib\ZKTeco` (fallback UDP probado en uFace 800).
+- **`app/Services/Biometric/Drivers/ZKLibraryLegacyDriver.php`**: Adaptador normalizado sobre `App\ZKService\ZKLibrary` (corrige inversión histórica de índices `[2]`/`[4]`).
+- **`app/Services/Biometric/BiometricManager.php`**: Resuelve dispositivos, ejecuta modo `auto` con caché de 15 minutos del driver ganador y soporta múltiples relojes.
+- **`app/Services/Biometric/AttendanceSyncService.php`**: Núcleo de negocio (descarga, `.dat`, rescate previo a limpieza, sincronización sin duplicados usando `sincronizado_at`, edición in-place y guardado ADMS).
+- **`app/Http/Controllers/Api/ZKLibraryController.php`**: Controlador web y API `/api/biometrico/*` (inyecta `AttendanceSyncService`).
+- **`app/Http/Controllers/Api/AdmsPushController.php`**: Receptor HTTP PUSH (`/iclock/cdata`, `/iclock/getrequest`, `/iclock/devicecmd`; exento de CSRF en `VerifyCsrfToken`).
+- **`app/Models/Marcacion.php` y `app/Http/Traits/MarcacionTrait.php`**: Modelo Eloquent limpio (**sin creación de sockets en `__construct()`**); el trait delega de forma diferida a `AttendanceSyncService` para compatibilidad hacia atrás.
+- **`app/Console/Commands/AttendanceExport.php`**: Comando `attendance:export` (multi-dispositivo, `--device=`, `--days=`).
+- **`app/Console/Commands/BiometricTestCommand.php`**: Comando `biometric:test` para diagnosticar cualquier modelo ZKTeco en campo.
+- **`app/Console/Kernel.php`**: Programa `attendance:export` a las `09:00` y `18:30` (con `withoutOverlapping()`).
+- **`database/migrations/2026_12_01_000001_add_sync_tracking_and_indexes_to_marcaciones_table.php`**: Migración aditiva segura (`sincronizado_at` + índice compuesto no-único `(numero_documento, fecha)`).
+- **`scripts/install-task.ps1` y `scripts/run-export.bat`**: Instalador automático y lanzador portátil del Programador de Tareas de Windows para despliegue en múltiples sedes (sin `lanzador.vbs` ni rutas de usuario fijas).
 
 ---
 
 ## 3. Reglas Técnicas Críticas (No Romper)
 
-### A. Manejo de Timeouts de Socket (`conectarBiometrico`)
-- **Problema histórico:** `Rats\Zkteco\Lib\ZKTeco` configura por defecto un `SO_RCVTIMEO` de **60.5 segundos** en su constructor, y `ZKLibrary` ejecutaba `socket_connect` bloqueante en el constructor cuando usaba TCP.
-- **Solución implementada:** Siempre conectar a través de `$this->conectarBiometrico()` en `MarcacionTrait.php`.
-  - Durante el handshake (`connect()`), el timeout (`SO_RCVTIMEO` y `SO_SNDTIMEO`) se fija en **`config('zkteco.timeout', 2)` segundos**. Si el biométrico está apagado o desconectado, falla en **2 segundos** devolviendo HTTP `503`.
-  - Una vez que `connect()` devuelve `true`, el timeout se amplía automáticamente a **15 segundos** (`$this->configurarSocketTimeout(15, 0)`) para evitar cortes durante la descarga de miles de registros en `getAttendance()` o `getUser()`.
-
-### B. Modificación de Usuarios en ZKTeco (`actualizarUsuarioBiometrico`)
-- En el protocolo ZKTeco, las plantillas de huella dactilar y rostro están vinculadas al **`uid` interno** (entero de 2 bytes `1..65535`), no al `userid` (DNI).
-- **NUNCA** usar `removeUser()` / `deleteUser()` seguido de `setUser()` para cambiar el DNI o nombre, ya que eso borraría las huellas del usuario.
-- **Siempre** sobrescribir in-place el registro enviando `CMD_SET_USER` (`8`) con el **mismo `uid`**, conservando su `password`, `role` y `cardno` originales.
-- En modo `master`, construir directamente el paquete binario de 72 bytes en `MarcacionTrait::actualizarUsuarioBiometrico()` usando `pack('V', $cardnoActual)` para los 4 bytes de tarjeta. **No llamar a `Rats\Zkteco\Lib\Helper\User::set()`** porque tiene un bug en PHP 8+ cuando `$cardno == 0` (`hex2bin(Util::reverseHex(dechex(0)))` lanza excepción por longitud hexadecimal impar).
-- Toda modificación de usuario requiere validar `clave_acceso` contra `config('zkteco.admin_key')` usando `hash_equals`.
-
-### C. Formato Estricto de Exportación `{SERIAL}_attlog.dat`
-- El método `MarcacionTrait::formatearLineaAttlog()` genera cada fila con el formato idéntico al archivo USB nativo de ZKTeco:
-  - Columna 1: `userid` relleno con espacios a la izquierda hasta 9 caracteres (`str_pad($id, 9, ' ', STR_PAD_LEFT)`).
-  - Separador: Tabulación (`\t`).
-  - Columna 2: Fecha y hora `Y-m-d H:i:s`.
-  - Columna 3: `1`.
-  - Columna 4: `255` (o `type` del registro).
-  - Columna 5: Modo de verificación (`state`: `1` = huella, `3` = clave, `15` = rostro).
-  - Columna 6: `0`.
-  - Fin de línea: `\r\n`.
+1. **Nunca abrir sockets dentro de `Marcacion` ni de `__construct()` de modelos Eloquent.** Toda comunicación con el hardware pasa por `BiometricManager` y `AttendanceSyncService`.
+2. **Fail-Fast obligatorio en handshake:** `connect()` usa `config('zkteco.timeout', 2)` y amplía a `config('zkteco.data_timeout', 15)` solo al conectar. Siempre cerrar sockets en `disconnect()` y `__destruct()`.
+3. **Edición de usuarios siempre in-place (`CMD_SET_USER = 8`):** Jamás eliminar y recrear usuarios. Usar `ZKTecoProtocol::buildSetUserPayload()` (usa `pack('V', $cardno)` y `mb_convert_encoding`, nunca `Rats\Helper\User::set()` ni `utf8_decode()`). Exigir `clave_acceso` validada con `hash_equals`.
+4. **Rescate preventivo en `deleteAttendances()`:** Mantener siempre la lectura de último segundo, respaldo `{SERIAL}_attlog_rescate_*.dat` y envío a la nube antes de `clearAttendance()`.
+5. **Formato estricto `{SERIAL}_attlog.dat`:** Preservar `str_pad($id, 9, ' ', STR_PAD_LEFT) . "\t{$fechaHora}\t1\t{$col4}\t{$col5}\t0\r\n"`.
+6. **Compatibilidad con sedes sin migrar:** `AttendanceSyncService` verifica `Schema::hasColumn('marcaciones', 'sincronizado_at')` antes de filtrar/actualizar esa columna.
+7. **Skill de proyecto:** Consultar `.agents/skills/zkteco-integration/SKILL.md` al depurar modelos nuevos o tocar protocolos.
 
 ---
 
 ## 4. Comandos Útiles de Verificación
 
 ```powershell
-# Verificar sintaxis PHP
-php -l app/Http/Traits/MarcacionTrait.php
-php -l app/Http/Controllers/Api/ZKLibraryController.php
-
-# Limpiar cachés de configuración, rutas y vistas
+php artisan biometric:test
 php artisan optimize:clear
-
-# Listar rutas del módulo biométrico
-php artisan route:list --path=biometrico
+php artisan route:list
+php artisan test
 ```
-

@@ -389,7 +389,7 @@
                             <div class="p-3 bg-light rounded border">
                                 <div class="small text-muted">Tipo / Protocolo</div>
                                 <div class="fw-bold">
-                                    {{ $data['port'] ?? config('zkteco.port', 4370) }} ({{ config('zkteco.establecimiento_master') ? 'UDP Master' : config('zkteco.protocol', 'UDP') }})
+                                    {{ $data['port'] ?? config('zkteco.port', 4370) }} ({{ config('zkteco.driver', 'auto') }} / {{ config('zkteco.protocol', 'TCP') }})
                                 </div>
                             </div>
                         </div>
