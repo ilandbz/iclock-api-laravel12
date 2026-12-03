@@ -22,6 +22,7 @@ class ZKTecoUniversalDriver implements BiometricDriverInterface
     private int $sessionId = 0;
     private int $replyId = ZKTecoProtocol::USHRT_MAX - 1;
     private int $detectedUserRecordSize = 72;
+    private float $currentTimeoutSeconds = 2.0;
 
     public function __construct(
         private readonly string $ip,
@@ -78,25 +79,14 @@ class ZKTecoUniversalDriver implements BiometricDriverInterface
 
         try {
             if ($this->isTcp()) {
-                // Fail-fast TCP reachability check antes de socket_connect bloqueante
-                $probe = @fsockopen($this->ip, $this->port, $errno, $errstr, $timeout);
-                if (!$probe) {
-                    return false;
-                }
-                fclose($probe);
-
-                $this->socket = @socket_create(AF_INET, SOCK_STREAM, SOL_TCP);
-                if ($this->socket === false) {
-                    $this->socket = null;
+                // Conexión TCP única no bloqueante con socket_select() para respetar el timeout
+                // sin abrir un socket previo con fsockopen() que pueda saturar sesiones en uFace 800 Plus.
+                if (!$this->connectTcpWithTimeout($timeout)) {
+                    $this->closeSocket();
                     return false;
                 }
 
                 $this->setSocketTimeout($timeout, 0);
-
-                if (!@socket_connect($this->socket, $this->ip, $this->port)) {
-                    $this->closeSocket();
-                    return false;
-                }
             } else {
                 $this->socket = @socket_create(AF_INET, SOCK_DGRAM, SOL_UDP);
                 if ($this->socket === false) {
@@ -158,24 +148,45 @@ class ZKTecoUniversalDriver implements BiometricDriverInterface
 
     public function getDeviceInfo(): DeviceInfo
     {
-        return new DeviceInfo(
-            version: $this->getFirmwareVersion(),
-            osVersion: $this->getOption('~OS'),
-            platform: $this->getOption('~Platform'),
-            fmVersion: $this->getOption('~ZKFPVersion'),
-            workCode: $this->getOption('WorkCode'),
-            ssr: $this->getOption('~SSR'),
-            pinWidth: $this->getOption('~PIN2Width'),
-            faceFunction: $this->getOption('FaceFunOn'),
-            serialNumber: $this->getSerialNumber(),
-            deviceName: $this->getOption('~DeviceName'),
-            currentTime: $this->getTime(),
-            ipAddress: $this->ip,
-            port: $this->port,
-            macAddress: $this->getOption('MAC') ?: 'No disponible',
-            driver: $this->getDriverName(),
-            protocol: $this->getProtocol(),
-        );
+        // Las consultas de metadatos (~OS, WorkCode, MAC, etc.) responden en milisegundos cuando son soportadas.
+        // Usar timeout corto (1s) evita exceder max_execution_time (30s) en web si un firmware ignora alguna opción.
+        $this->setSocketTimeout(1, 0);
+
+        try {
+            $version = $this->getFirmwareVersion();
+            $serialNumber = $this->getSerialNumber();
+            $deviceName = $this->getOption('~DeviceName');
+            $platform = $this->getOption('~Platform');
+            $currentTime = $this->getTime();
+            $osVersion = $this->getOption('~OS');
+            $fmVersion = $this->getOption('~ZKFPVersion');
+            $workCode = $this->getOption('WorkCode');
+            $ssr = $this->getOption('~SSR');
+            $pinWidth = $this->getOption('~PIN2Width');
+            $faceFunction = $this->getOption('FaceFunOn');
+            $macAddress = $this->getOption('MAC') ?: 'No disponible';
+
+            return new DeviceInfo(
+                version: $version,
+                osVersion: $osVersion,
+                platform: $platform,
+                fmVersion: $fmVersion,
+                workCode: $workCode,
+                ssr: $ssr,
+                pinWidth: $pinWidth,
+                faceFunction: $faceFunction,
+                serialNumber: $serialNumber,
+                deviceName: $deviceName,
+                currentTime: $currentTime,
+                ipAddress: $this->ip,
+                port: $this->port,
+                macAddress: $macAddress,
+                driver: $this->getDriverName(),
+                protocol: $this->getProtocol(),
+            );
+        } finally {
+            $this->setSocketTimeout($this->dataTimeout, 0);
+        }
     }
 
     public function getSerialNumber(): string
@@ -597,11 +608,29 @@ class ZKTecoUniversalDriver implements BiometricDriverInterface
 
     private function readExactTcp(int $length): ?string
     {
+        if ($this->socket === null) {
+            return null;
+        }
+
         $buffer = '';
+        $deadline = microtime(true) + max(0.25, $this->currentTimeoutSeconds + 0.25);
 
         while (strlen($buffer) < $length) {
+            if (microtime(true) > $deadline) {
+                return null;
+            }
+
             $chunk = @socket_read($this->socket, $length - strlen($buffer), PHP_BINARY_READ);
-            if ($chunk === false || $chunk === '') {
+            if ($chunk === '') {
+                // El reloj cerró la conexión TCP (EOF): evitar más lecturas sobre un socket muerto
+                $this->closeSocket();
+                return null;
+            }
+            if ($chunk === false) {
+                $err = @socket_last_error($this->socket);
+                if (!in_array($err, [10060, 11, 35, 110, 10035], true)) {
+                    $this->closeSocket();
+                }
                 return null;
             }
             $buffer .= $chunk;
@@ -610,8 +639,56 @@ class ZKTecoUniversalDriver implements BiometricDriverInterface
         return $buffer;
     }
 
+    private function connectTcpWithTimeout(int $timeoutSeconds): bool
+    {
+        $this->socket = @socket_create(AF_INET, SOCK_STREAM, SOL_TCP);
+        if ($this->socket === false) {
+            $this->socket = null;
+            return false;
+        }
+
+        @socket_set_nonblock($this->socket);
+        $ok = @socket_connect($this->socket, $this->ip, $this->port);
+
+        if (!$ok) {
+            $err = @socket_last_error($this->socket);
+            // En Windows: WSAEWOULDBLOCK (10035) / WSAEINPROGRESS (10036); en Linux: EINPROGRESS (115)
+            $inProgressCodes = [10035, 10036, 115];
+            if (defined('SOCKET_EINPROGRESS')) {
+                $inProgressCodes[] = SOCKET_EINPROGRESS;
+            }
+            if (defined('SOCKET_EWOULDBLOCK')) {
+                $inProgressCodes[] = SOCKET_EWOULDBLOCK;
+            }
+
+            if (!in_array($err, $inProgressCodes, true)) {
+                return false;
+            }
+
+            $read = null;
+            $write = [$this->socket];
+            $except = [$this->socket];
+            $selected = @socket_select($read, $write, $except, max(1, $timeoutSeconds), 0);
+
+            if ($selected === false || $selected === 0 || !empty($except) || empty($write)) {
+                return false;
+            }
+
+            $soError = @socket_get_option($this->socket, SOL_SOCKET, SO_ERROR);
+            if ($soError !== 0) {
+                return false;
+            }
+        }
+
+        @socket_set_block($this->socket);
+
+        return true;
+    }
+
     private function setSocketTimeout(int $seconds, int $microseconds = 0): void
     {
+        $this->currentTimeoutSeconds = $seconds + ($microseconds / 1_000_000);
+
         if ($this->socket === null) {
             return;
         }
