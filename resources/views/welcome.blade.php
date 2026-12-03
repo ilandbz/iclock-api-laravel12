@@ -102,7 +102,7 @@
                                     <i class="fas fa-clock me-1"></i> Marcaciones
                                 </a>
                                 <a href="{{ route('biometrico.herramientas') }}" class="btn btn-outline-success btn-sm">
-                                    <i class="fas fa-wrench me-1"></i> Editar Usuario / Exportar .DAT
+                                    <i class="fas fa-wrench me-1"></i> Gestionar Usuarios / Exportar .DAT
                                 </a>
                             </div>
                         </div>

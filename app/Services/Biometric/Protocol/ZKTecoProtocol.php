@@ -465,8 +465,8 @@ class ZKTecoProtocol
     }
 
     /**
-     * Construye el payload binario de CMD_SET_USER (8) para actualización in-place sobre el mismo UID.
-     * Evita el bug PHP 8+ de hex2bin(dechex(0)) usando pack('V', $cardno).
+     * Construye el payload binario de CMD_SET_USER (8) para crear o actualizar usuarios (72 o 28 bytes).
+     * Evita el bug PHP 8+ de hex2bin(dechex(0)) usando pack('V', $cardno) y trunca nombres UTF-8 sin cortar caracteres.
      */
     public static function buildSetUserPayload(
         int $uid,
@@ -479,14 +479,19 @@ class ZKTecoProtocol
         string $encoding = 'ISO-8859-1'
     ): string {
         $encodedName = self::encodeDeviceString(trim($name), $encoding);
+        $isUtf8 = strtoupper($encoding) === 'UTF-8';
 
         if ($recordSize === 28) {
+            $nameBytes = $isUtf8
+                ? mb_strcut($encodedName, 0, 8, 'UTF-8')
+                : substr($encodedName, 0, 8);
+
             return pack(
                 'vCa5a8VCCvV',
                 $uid,
                 $role & 0xFF,
                 substr($password, 0, 5),
-                substr($encodedName, 0, 8),
+                $nameBytes,
                 $cardno,
                 1,
                 0,
@@ -495,10 +500,14 @@ class ZKTecoProtocol
             );
         }
 
+        $nameBytes = $isUtf8
+            ? mb_strcut($encodedName, 0, 24, 'UTF-8')
+            : substr($encodedName, 0, 24);
+
         // Formato estándar de 72 bytes (uFace 800, uFace 800 Plus, SpeedFace, MB, K40)
         return pack('vC', $uid, $role & 0xFF)
             . str_pad(substr($password, 0, 8), 8, "\0")
-            . str_pad(substr($encodedName, 0, 24), 24, "\0")
+            . str_pad($nameBytes, 24, "\0")
             . pack('V', $cardno)
             . str_pad("\x01", 9, "\0")
             . str_pad(substr(trim($userid), 0, 9), 9, "\0")

@@ -35,6 +35,18 @@ interface BiometricDriverInterface
     public function getAttendances(): array;
 
     /**
+     * Crea un nuevo usuario en el dispositivo biométrico sobre un UID libre (CMD_SET_USER).
+     */
+    public function createUser(
+        int $uid,
+        string $userid,
+        string $name,
+        string $password = '',
+        int $role = 0,
+        int $cardno = 0
+    ): bool;
+
+    /**
      * Actualiza un usuario in-place sobre su mismo UID interno (CMD_SET_USER)
      * para preservar intactas sus huellas dactilares y plantillas faciales.
      */

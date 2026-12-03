@@ -22,6 +22,7 @@ Route::group(['prefix' => 'biometrico'],function() {
     Route::get('version',[ZKLibraryController::class,'getversion'])->name('version');
     Route::get('api-all',[ZKLibraryController::class,'obtenerMarcacionesApi'])->name('biometrico.api-all');
     Route::get('herramientas',[ZKLibraryController::class,'herramientas'])->name('biometrico.herramientas');
+    Route::post('usuarios/crear',[ZKLibraryController::class,'crearUsuario'])->name('biometrico.usuarios.crear');
     Route::post('usuarios/actualizar',[ZKLibraryController::class,'cambiarIdUsuario'])->name('biometrico.usuarios.actualizar');
     Route::get('exportar-attlog',[ZKLibraryController::class,'exportarAttlogDat'])->name('biometrico.exportar-attlog');
 });

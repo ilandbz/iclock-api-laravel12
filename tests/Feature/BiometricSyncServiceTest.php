@@ -149,4 +149,143 @@ class BiometricSyncServiceTest extends TestCase
         $this->assertSame('universal_tcp', $res['info']['driver']);
         $this->assertSame('TCP', $res['info']['protocol']);
     }
+
+    public function test_create_user_assigns_next_free_uid_automatically(): void
+    {
+        $driver = Mockery::mock(BiometricDriverInterface::class);
+        $driver->shouldReceive('getUsers')->once()->andReturn([
+            new BiometricUser(uid: 1, userid: '11111111', name: 'UNO'),
+            new BiometricUser(uid: 12, userid: '22222222', name: 'DOCE'),
+        ]);
+        $driver->shouldReceive('createUser')
+            ->once()
+            ->with(13, '45532962', 'ANA GOMEZ', '1234', 0, 98765)
+            ->andReturn(true);
+        $driver->shouldReceive('getDriverName')->once()->andReturn('universal_tcp');
+        $driver->shouldReceive('getProtocol')->once()->andReturn('TCP');
+        $driver->shouldReceive('disconnect')->once();
+
+        $manager = Mockery::mock(BiometricManager::class);
+        $manager->shouldReceive('getDeviceConfig')->once()->andReturn(['ip' => '192.168.2.254', 'port' => 4370]);
+        $manager->shouldReceive('connect')->once()->andReturn($driver);
+
+        $service = new AttendanceSyncService($manager);
+        $res = $service->crearUsuarioBiometrico('45532962', 'ANA GOMEZ', 0, '1234', 98765);
+
+        $this->assertSame(1, $res['ok']);
+        $this->assertSame(201, $res['status']);
+        $this->assertSame(13, $res['datos']['uid']);
+        $this->assertSame('45532962', $res['datos']['id']);
+        $this->assertSame('universal_tcp', $res['datos']['driver']);
+    }
+
+    public function test_create_user_assigns_uid_1_on_empty_device_and_blocks_duplicates(): void
+    {
+        // Caso 1: reloj vacío -> asigna UID 1
+        $driverEmpty = Mockery::mock(BiometricDriverInterface::class);
+        $driverEmpty->shouldReceive('getUsers')->once()->andReturn([]);
+        $driverEmpty->shouldReceive('createUser')
+            ->once()
+            ->with(1, '70112233', 'PRIMER USUARIO', '', 14, 0)
+            ->andReturn(true);
+        $driverEmpty->shouldReceive('getDriverName')->once()->andReturn('universal_udp');
+        $driverEmpty->shouldReceive('getProtocol')->once()->andReturn('UDP');
+        $driverEmpty->shouldReceive('disconnect')->once();
+
+        $managerEmpty = Mockery::mock(BiometricManager::class);
+        $managerEmpty->shouldReceive('getDeviceConfig')->once()->andReturn(['ip' => '192.168.2.253', 'port' => 4370]);
+        $managerEmpty->shouldReceive('connect')->once()->andReturn($driverEmpty);
+
+        $serviceEmpty = new AttendanceSyncService($managerEmpty);
+        $resEmpty = $serviceEmpty->crearUsuarioBiometrico('70112233', 'PRIMER USUARIO', 14);
+        $this->assertSame(1, $resEmpty['ok']);
+        $this->assertSame(1, $resEmpty['datos']['uid']);
+
+        // Caso 2: DNI duplicado -> rechaza con 409 sin llamar createUser
+        $driverDup = Mockery::mock(BiometricDriverInterface::class);
+        $driverDup->shouldReceive('getUsers')->once()->andReturn([
+            new BiometricUser(uid: 5, userid: '70112233', name: 'EXISTENTE'),
+        ]);
+        $driverDup->shouldNotReceive('createUser');
+        $driverDup->shouldReceive('disconnect')->once();
+
+        $managerDup = Mockery::mock(BiometricManager::class);
+        $managerDup->shouldReceive('getDeviceConfig')->once()->andReturn(['ip' => '192.168.2.253', 'port' => 4370]);
+        $managerDup->shouldReceive('connect')->once()->andReturn($driverDup);
+
+        $serviceDup = new AttendanceSyncService($managerDup);
+        $resDup = $serviceDup->crearUsuarioBiometrico('70112233', 'DUPLICADO');
+        $this->assertSame(0, $resDup['ok']);
+        $this->assertSame(409, $resDup['status']);
+    }
+
+    public function test_create_user_api_endpoint_enforces_security_key_and_validation(): void
+    {
+        config(['zkteco.admin_key' => 'secreto123']);
+
+        $driver = Mockery::mock(BiometricDriverInterface::class);
+        $driver->shouldReceive('getUsers')->once()->andReturn([
+            new BiometricUser(uid: 3, userid: '10000001', name: 'EXISTENTE'),
+        ]);
+        $driver->shouldReceive('createUser')
+            ->once()
+            ->with(4, '45532962', 'JUAN PEREZ', '', 0, 0)
+            ->andReturn(true);
+        $driver->shouldReceive('getDriverName')->once()->andReturn('universal_tcp');
+        $driver->shouldReceive('getProtocol')->once()->andReturn('TCP');
+        $driver->shouldReceive('disconnect')->once();
+
+        $manager = Mockery::mock(BiometricManager::class);
+        $manager->shouldReceive('getDeviceConfig')->once()->andReturn(['ip' => '192.168.2.254', 'port' => 4370]);
+        $manager->shouldReceive('connect')->once()->andReturn($driver);
+
+        // Registrar mock antes de cualquier request para no resolver el controlador con hardware real
+        $this->app->instance(BiometricManager::class, $manager);
+
+        // Clave incorrecta -> 403 (no debe conectar al reloj)
+        $respForbidden = $this->postJson('/api/biometrico/usuarios/crear', [
+            'clave_acceso' => 'incorrecta',
+            'userid'       => '45532962',
+            'nombre'       => 'JUAN PEREZ',
+        ]);
+        $respForbidden->assertStatus(403);
+
+        // UserID con espacios -> 422 (no debe conectar al reloj)
+        $respInvalid = $this->postJson('/api/biometrico/usuarios/crear', [
+            'clave_acceso' => 'secreto123',
+            'userid'       => '4553 2962',
+            'nombre'       => 'JUAN PEREZ',
+        ]);
+        $respInvalid->assertStatus(422);
+
+        // Flujo exitoso vía API -> 201
+        $respOk = $this->postJson('/api/biometrico/usuarios/crear', [
+            'clave_acceso' => 'secreto123',
+            'userid'       => '45532962',
+            'nombre'       => 'JUAN PEREZ',
+            'rol'          => 0,
+        ]);
+
+        $respOk->assertStatus(201)
+            ->assertJson([
+                'ok'      => 1,
+                'success' => true,
+                'datos'   => [
+                    'uid'      => 4,
+                    'id'       => '45532962',
+                    'nombre'   => 'JUAN PEREZ',
+                    'rol'      => 0,
+                    'driver'   => 'universal_tcp',
+                    'protocol' => 'TCP',
+                ],
+            ]);
+    }
+
+    public function test_herramientas_view_renders_create_user_tab(): void
+    {
+        $response = $this->get('/api/biometrico/herramientas?modo=crear');
+        $response->assertStatus(200)
+            ->assertSee('Crear Nuevo Usuario')
+            ->assertSee('formCrearUsuario');
+    }
 }

@@ -5,6 +5,7 @@ namespace App\Services\Biometric;
 use App\Models\Marcacion;
 use App\Services\Biometric\DTO\BiometricAttendance;
 use App\Services\Biometric\DTO\BiometricUser;
+use App\Services\Biometric\Protocol\ZKTecoProtocol;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -437,6 +438,186 @@ class AttendanceSyncService
             Log::error('Error en deleteAttendances: ' . $e->getMessage());
             return -1;
         }
+    }
+
+    /**
+     * Crea un nuevo usuario en el dispositivo biométrico asignando automáticamente
+     * un UID interno libre (1..65535) y validando que el UserID/DNI no esté duplicado.
+     * Compatible con todos los modelos ZKTeco (72 y 28 bytes, TCP/UDP, Comm Key).
+     */
+    public function crearUsuarioBiometrico(
+        string $userid,
+        string $nombre,
+        int $rol = 0,
+        string $password = '',
+        int $cardno = 0,
+        ?int $uidPersonalizado = null,
+        ?string $deviceKey = null
+    ): array {
+        $useridLimpio = trim($userid);
+        $nombreLimpio = trim($nombre);
+        $passwordLimpia = trim($password);
+
+        $cfg = $this->manager->getDeviceConfig($deviceKey);
+        $driver = $this->manager->connect($deviceKey);
+
+        if ($driver === null) {
+            return [
+                'ok'        => 0,
+                'conectado' => false,
+                'status'    => 503,
+                'mensaje'   => "No hay conexión con el dispositivo biométrico ({$cfg['ip']}:{$cfg['port']}).",
+            ];
+        }
+
+        try {
+            // Leer usuarios primero: autodetecta formato del reloj (72 vs 28 bytes) y previene duplicados/colisiones de UID
+            $usuarios = $driver->getUsers();
+
+            $uidsOcupados = [];
+            $maxUid = 0;
+
+            foreach ($usuarios as $u) {
+                if (trim($u->userid) === $useridLimpio) {
+                    $driver->disconnect();
+                    return [
+                        'ok'        => 0,
+                        'conectado' => true,
+                        'status'    => 409,
+                        'mensaje'   => "El ID/DNI '{$useridLimpio}' ya existe en el biométrico (UID: {$u->uid}, Nombre: {$u->name}). Si desea modificarlo, use la opción de actualizar usuario.",
+                    ];
+                }
+
+                if ($u->uid > 0) {
+                    $uidsOcupados[$u->uid] = true;
+                    if ($u->uid > $maxUid) {
+                        $maxUid = $u->uid;
+                    }
+                }
+            }
+
+            if ($uidPersonalizado !== null) {
+                if ($uidPersonalizado <= 0 || $uidPersonalizado > ZKTecoProtocol::USHRT_MAX) {
+                    $driver->disconnect();
+                    return [
+                        'ok'        => 0,
+                        'conectado' => true,
+                        'status'    => 422,
+                        'mensaje'   => 'El UID interno debe estar entre 1 y ' . ZKTecoProtocol::USHRT_MAX . '.',
+                    ];
+                }
+
+                if (isset($uidsOcupados[$uidPersonalizado])) {
+                    $driver->disconnect();
+                    return [
+                        'ok'        => 0,
+                        'conectado' => true,
+                        'status'    => 409,
+                        'mensaje'   => "El UID interno {$uidPersonalizado} ya está ocupado por otro usuario en el biométrico.",
+                    ];
+                }
+
+                $uidAsignado = $uidPersonalizado;
+            } else {
+                $uidAsignado = $this->resolverSiguienteUidLibre($uidsOcupados, $maxUid);
+                if ($uidAsignado === null) {
+                    $driver->disconnect();
+                    return [
+                        'ok'        => 0,
+                        'conectado' => true,
+                        'status'    => 409,
+                        'mensaje'   => 'No hay UIDs internos disponibles en el dispositivo biométrico.',
+                    ];
+                }
+            }
+
+            $ok = $driver->createUser(
+                uid: $uidAsignado,
+                userid: $useridLimpio,
+                name: $nombreLimpio,
+                password: $passwordLimpia,
+                role: $rol,
+                cardno: $cardno
+            );
+
+            $driverName = $driver->getDriverName();
+            $protocol = $driver->getProtocol();
+            $driver->disconnect();
+
+            if (!$ok) {
+                return [
+                    'ok'        => 0,
+                    'conectado' => true,
+                    'status'    => 500,
+                    'mensaje'   => 'El biométrico rechazó el comando de creación del usuario.',
+                ];
+            }
+
+            Log::info('Usuario creado en el dispositivo biométrico', [
+                'uid'      => $uidAsignado,
+                'userid'   => $useridLimpio,
+                'nombre'   => $nombreLimpio,
+                'rol'      => $rol,
+                'cardno'   => $cardno,
+                'driver'   => $driverName,
+                'protocol' => $protocol,
+                'ip'       => $cfg['ip'],
+            ]);
+
+            return [
+                'ok'        => 1,
+                'conectado' => true,
+                'status'    => 201,
+                'mensaje'   => 'Usuario creado correctamente en el dispositivo biométrico.',
+                'datos'     => [
+                    'uid'      => $uidAsignado,
+                    'id'       => $useridLimpio,
+                    'nombre'   => $nombreLimpio,
+                    'rol'      => $rol,
+                    'cardno'   => $cardno,
+                    'driver'   => $driverName,
+                    'protocol' => $protocol,
+                ],
+            ];
+        } catch (\Throwable $e) {
+            $driver->disconnect();
+
+            Log::error('Error en crearUsuarioBiometrico', [
+                'userid' => $useridLimpio,
+                'nombre' => $nombreLimpio,
+                'error'  => $e->getMessage(),
+            ]);
+
+            return [
+                'ok'        => 0,
+                'conectado' => true,
+                'status'    => 500,
+                'mensaje'   => 'Error al crear el usuario: ' . $e->getMessage(),
+            ];
+        }
+    }
+
+    /**
+     * Calcula el siguiente UID interno libre (1..65535) evitando sobrescribir usuarios existentes.
+     *
+     * @param array<int, bool> $uidsOcupados
+     */
+    private function resolverSiguienteUidLibre(array $uidsOcupados, int $maxUid): ?int
+    {
+        if ($maxUid < ZKTecoProtocol::USHRT_MAX) {
+            $candidato = $maxUid + 1;
+            if (!isset($uidsOcupados[$candidato])) {
+                return $candidato;
+            }
+        }
+
+        for ($i = 1; $i <= ZKTecoProtocol::USHRT_MAX; $i++) {
+            if (!isset($uidsOcupados[$i])) {
+                return $i;
+            }
+        }
+
+        return null;
     }
 
     /**

@@ -183,6 +183,17 @@ class RatsUdpDriver implements BiometricDriverInterface
         return $records;
     }
 
+    public function createUser(
+        int $uid,
+        string $userid,
+        string $name,
+        string $password = '',
+        int $role = 0,
+        int $cardno = 0
+    ): bool {
+        return $this->updateUserInPlace($uid, $userid, $name, $password, $role, $cardno);
+    }
+
     public function updateUserInPlace(
         int $uid,
         string $userid,

@@ -29,7 +29,7 @@
         </li>
         <li class="nav-item">
             <a class="nav-link {{ $seccion === 'herramientas' ? 'active' : 'bg-white border' }}" href="{{ route('biometrico.herramientas') }}">
-                <i class="fa-solid fa-screwdriver-wrench me-1"></i> Editar Usuario / Exportar .DAT
+                <i class="fa-solid fa-screwdriver-wrench me-1"></i> Gestionar Usuarios / Exportar .DAT
             </a>
         </li>
     </ul>
@@ -108,9 +108,14 @@
                 @elseif($seccion === 'users')
                     @php $usuarios = $data['usuarios'] ?? []; @endphp
                     <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
-                        <span class="badge bg-primary fs-6">
-                            Total de usuarios: {{ count($usuarios) }}
-                        </span>
+                        <div class="d-flex flex-wrap align-items-center gap-2">
+                            <span class="badge bg-primary fs-6">
+                                Total de usuarios: {{ count($usuarios) }}
+                            </span>
+                            <a href="{{ route('biometrico.herramientas', ['modo' => 'crear']) }}" class="btn btn-success btn-sm">
+                                <i class="fa-solid fa-user-plus me-1"></i> Nuevo Usuario
+                            </a>
+                        </div>
                         <div class="input-group input-group-sm" style="max-width: 320px;">
                             <span class="input-group-text"><i class="fa-solid fa-magnifying-glass"></i></span>
                             <input type="text" id="buscadorTabla" class="form-control" placeholder="Buscar por DNI / ID o nombre...">
@@ -214,88 +219,190 @@
                         </div>
                     @endif
 
-                {{-- SECCIÓN: HERRAMIENTAS (MODIFICAR USUARIO Y EXPORTAR ATTLOG.DAT) --}}
+                {{-- SECCIÓN: HERRAMIENTAS (CREAR/MODIFICAR USUARIO Y EXPORTAR ATTLOG.DAT) --}}
                 @elseif($seccion === 'herramientas')
+                    @php
+                        $modoCrear = ($data['modo_usuario'] ?? 'editar') === 'crear';
+                    @endphp
                     <div class="row g-4">
-                        {{-- MÓDULO 1: CAMBIAR USERID / NOMBRE EN EL BIOMÉTRICO --}}
+                        {{-- MÓDULO 1: GESTIÓN DE USUARIOS EN EL BIOMÉTRICO (CREAR / MODIFICAR) --}}
                         <div class="col-lg-6">
                             <div class="card h-100 border shadow-sm">
-                                <div class="card-header bg-light fw-bold d-flex align-items-center justify-content-between">
-                                    <span>
-                                        <i class="fa-solid fa-user-pen text-primary me-2"></i> Modificar Usuario del Biométrico
-                                    </span>
-                                    <span class="badge bg-info text-dark">Conserva Huellas y Rostro</span>
+                                <div class="card-header bg-light pt-3 pb-0">
+                                    <ul class="nav nav-tabs card-header-tabs" id="tabsGestionUsuario" role="tablist">
+                                        <li class="nav-item" role="presentation">
+                                            <button class="nav-link fw-semibold {{ !$modoCrear ? 'active' : '' }}"
+                                                    id="tab-editar-usuario"
+                                                    data-bs-toggle="tab"
+                                                    data-bs-target="#pane-editar-usuario"
+                                                    type="button" role="tab">
+                                                <i class="fa-solid fa-user-pen text-primary me-1"></i> Modificar Usuario
+                                            </button>
+                                        </li>
+                                        <li class="nav-item" role="presentation">
+                                            <button class="nav-link fw-semibold {{ $modoCrear ? 'active' : '' }}"
+                                                    id="tab-crear-usuario"
+                                                    data-bs-toggle="tab"
+                                                    data-bs-target="#pane-crear-usuario"
+                                                    type="button" role="tab">
+                                                <i class="fa-solid fa-user-plus text-success me-1"></i> Crear Nuevo Usuario
+                                            </button>
+                                        </li>
+                                    </ul>
                                 </div>
                                 <div class="card-body">
-                                    <p class="small text-muted mb-3">
-                                        Actualiza el <strong>UserID (DNI)</strong> y/o el <strong>Nombre</strong> directamente sobre el UID interno del reloj sin perder sus huellas dactilares ni plantillas faciales.
-                                    </p>
-
-                                    <form id="formActualizarUsuario">
-                                        <div class="mb-3">
-                                            <label for="id_actual" class="form-label fw-semibold">ID / DNI Actual en el Biométrico <span class="text-danger">*</span></label>
-                                            <input type="text" class="form-control" id="id_actual" name="id_actual"
-                                                   maxlength="9" required
-                                                   value="{{ $data['id_precargado'] ?? '' }}"
-                                                   placeholder="Ej: 5532962">
-                                        </div>
-
-                                        <div class="mb-3">
-                                            <div class="d-flex justify-content-between align-items-center mb-1">
-                                                <label for="id_nuevo" class="form-label fw-semibold mb-0">Nuevo ID / DNI <span class="text-danger">*</span></label>
-                                                <button type="button" id="btnCopiarId" class="btn btn-link btn-sm p-0 text-decoration-none">
-                                                    <i class="fa-regular fa-copy me-1"></i>Mantener el mismo ID
-                                                </button>
+                                    <div class="tab-content" id="tabsGestionUsuarioContent">
+                                        {{-- PESTAÑA: MODIFICAR USUARIO EXISTENTE --}}
+                                        <div class="tab-pane fade {{ !$modoCrear ? 'show active' : '' }}" id="pane-editar-usuario" role="tabpanel">
+                                            <div class="d-flex align-items-center justify-content-between mb-2">
+                                                <span class="fw-bold small text-uppercase text-muted">Edición In-Place</span>
+                                                <span class="badge bg-info text-dark">Conserva Huellas y Rostro</span>
                                             </div>
-                                            <input type="text" class="form-control" id="id_nuevo" name="id_nuevo"
-                                                   maxlength="9" required
-                                                   value="{{ $data['id_precargado'] ?? '' }}"
-                                                   placeholder="Ej: 45532962">
-                                            <div class="form-text">Si solo desea cambiar el nombre, deje el mismo ID actual.</div>
-                                        </div>
+                                            <p class="small text-muted mb-3">
+                                                Actualiza el <strong>UserID (DNI)</strong> y/o el <strong>Nombre</strong> directamente sobre el UID interno del reloj sin perder sus huellas dactilares ni plantillas faciales.
+                                            </p>
 
-                                        <div class="mb-3">
-                                            <label for="nombre_nuevo" class="form-label fw-semibold">Nuevo Nombre (Opcional)</label>
-                                            <input type="text" class="form-control" id="nombre_nuevo" name="nombre_nuevo"
-                                                   maxlength="24"
-                                                   value="{{ $data['nombre_precargado'] ?? '' }}"
-                                                   placeholder="Dejar vacío para conservar el nombre actual (máx. 24 caract.)">
-                                        </div>
+                                            <form id="formActualizarUsuario">
+                                                <div class="mb-3">
+                                                    <label for="id_actual" class="form-label fw-semibold">ID / DNI Actual en el Biométrico <span class="text-danger">*</span></label>
+                                                    <input type="text" class="form-control" id="id_actual" name="id_actual"
+                                                           maxlength="9" required
+                                                           value="{{ $data['id_precargado'] ?? '' }}"
+                                                           placeholder="Ej: 5532962">
+                                                </div>
 
-                                        <div class="mb-3">
-                                            <label for="rol" class="form-label fw-semibold">Nivel / Rol en el Biométrico</label>
-                                            <select class="form-select" id="rol" name="rol">
-                                                <option value="">Conservar rol actual</option>
-                                                <option value="0" {{ (isset($data['id_precargado']) && $data['id_precargado'] !== '' && ($data['rol_precargado'] ?? 0) == 0) ? 'selected' : '' }}>Usuario Normal (0)</option>
-                                                <option value="14" {{ (isset($data['id_precargado']) && $data['id_precargado'] !== '' && ($data['rol_precargado'] ?? 0) == 14) ? 'selected' : '' }}>Administrador (14)</option>
-                                            </select>
-                                        </div>
+                                                <div class="mb-3">
+                                                    <div class="d-flex justify-content-between align-items-center mb-1">
+                                                        <label for="id_nuevo" class="form-label fw-semibold mb-0">Nuevo ID / DNI <span class="text-danger">*</span></label>
+                                                        <button type="button" id="btnCopiarId" class="btn btn-link btn-sm p-0 text-decoration-none">
+                                                            <i class="fa-regular fa-copy me-1"></i>Mantener el mismo ID
+                                                        </button>
+                                                    </div>
+                                                    <input type="text" class="form-control" id="id_nuevo" name="id_nuevo"
+                                                           maxlength="9" required
+                                                           value="{{ $data['id_precargado'] ?? '' }}"
+                                                           placeholder="Ej: 45532962">
+                                                    <div class="form-text">Si solo desea cambiar el nombre, deje el mismo ID actual.</div>
+                                                </div>
 
-                                        <div class="form-check mb-3">
-                                            <input class="form-check-input" type="checkbox" id="actualizar_bd_local" name="actualizar_bd_local" checked>
-                                            <label class="form-check-label small" for="actualizar_bd_local">
-                                                Actualizar también el DNI en las marcaciones ya guardadas en la base de datos local (<code>biometrico_local</code>)
-                                            </label>
-                                        </div>
+                                                <div class="mb-3">
+                                                    <label for="nombre_nuevo" class="form-label fw-semibold">Nuevo Nombre (Opcional)</label>
+                                                    <input type="text" class="form-control" id="nombre_nuevo" name="nombre_nuevo"
+                                                           maxlength="24"
+                                                           value="{{ $data['nombre_precargado'] ?? '' }}"
+                                                           placeholder="Dejar vacío para conservar el nombre actual (máx. 24 caract.)">
+                                                </div>
 
-                                        <div class="mb-4 p-3 bg-warning bg-opacity-10 border border-warning rounded">
-                                            <label for="clave_acceso" class="form-label fw-semibold mb-1">
-                                                <i class="fa-solid fa-lock text-warning me-1"></i> Clave de Acceso de Seguridad <span class="text-danger">*</span>
-                                            </label>
-                                            <div class="input-group">
-                                                <input type="password" class="form-control" id="clave_acceso" name="clave_acceso"
-                                                       required autocomplete="off"
-                                                       placeholder="Ingrese la clave global de autorización">
-                                                <button class="btn btn-outline-secondary" type="button" id="btnToggleClave" title="Mostrar / Ocultar clave">
-                                                    <i class="fa-solid fa-eye"></i>
+                                                <div class="mb-3">
+                                                    <label for="rol" class="form-label fw-semibold">Nivel / Rol en el Biométrico</label>
+                                                    <select class="form-select" id="rol" name="rol">
+                                                        <option value="">Conservar rol actual</option>
+                                                        <option value="0" {{ (isset($data['id_precargado']) && $data['id_precargado'] !== '' && ($data['rol_precargado'] ?? 0) == 0) ? 'selected' : '' }}>Usuario Normal (0)</option>
+                                                        <option value="14" {{ (isset($data['id_precargado']) && $data['id_precargado'] !== '' && ($data['rol_precargado'] ?? 0) == 14) ? 'selected' : '' }}>Administrador (14)</option>
+                                                    </select>
+                                                </div>
+
+                                                <div class="form-check mb-3">
+                                                    <input class="form-check-input" type="checkbox" id="actualizar_bd_local" name="actualizar_bd_local" checked>
+                                                    <label class="form-check-label small" for="actualizar_bd_local">
+                                                        Actualizar también el DNI en las marcaciones ya guardadas en la base de datos local (<code>biometrico_local</code>)
+                                                    </label>
+                                                </div>
+
+                                                <div class="mb-4 p-3 bg-warning bg-opacity-10 border border-warning rounded">
+                                                    <label for="clave_acceso" class="form-label fw-semibold mb-1">
+                                                        <i class="fa-solid fa-lock text-warning me-1"></i> Clave de Acceso de Seguridad <span class="text-danger">*</span>
+                                                    </label>
+                                                    <div class="input-group">
+                                                        <input type="password" class="form-control" id="clave_acceso" name="clave_acceso"
+                                                               required autocomplete="off"
+                                                               placeholder="Ingrese la clave global de autorización">
+                                                        <button class="btn btn-outline-secondary" type="button" id="btnToggleClave" title="Mostrar / Ocultar clave">
+                                                            <i class="fa-solid fa-eye"></i>
+                                                        </button>
+                                                    </div>
+                                                </div>
+
+                                                <button type="submit" id="btnGuardarUsuario" class="btn btn-primary w-100">
+                                                    <i class="fa-solid fa-floppy-disk me-1"></i> Guardar Cambios en el Biométrico
                                                 </button>
-                                            </div>
+                                            </form>
                                         </div>
 
-                                        <button type="submit" id="btnGuardarUsuario" class="btn btn-primary w-100">
-                                            <i class="fa-solid fa-floppy-disk me-1"></i> Guardar Cambios en el Biométrico
-                                        </button>
-                                    </form>
+                                        {{-- PESTAÑA: CREAR NUEVO USUARIO --}}
+                                        <div class="tab-pane fade {{ $modoCrear ? 'show active' : '' }}" id="pane-crear-usuario" role="tabpanel">
+                                            <div class="d-flex align-items-center justify-content-between mb-2">
+                                                <span class="fw-bold small text-uppercase text-muted">Alta de Personal</span>
+                                                <span class="badge bg-success">Compatible Multimodelo</span>
+                                            </div>
+                                            <p class="small text-muted mb-3">
+                                                Registra un nuevo usuario en el reloj biométrico asignando automáticamente un <strong>UID interno libre</strong> y evitando duplicados de DNI.
+                                            </p>
+
+                                            <form id="formCrearUsuario">
+                                                <div class="mb-3">
+                                                    <label for="crear_userid" class="form-label fw-semibold">ID / DNI del Usuario <span class="text-danger">*</span></label>
+                                                    <input type="text" class="form-control" id="crear_userid" name="userid"
+                                                           maxlength="9" required pattern="[A-Za-z0-9]+"
+                                                           placeholder="Ej: 45532962">
+                                                    <div class="form-text">Hasta 9 caracteres alfanuméricos sin espacios (DNI o CE).</div>
+                                                </div>
+
+                                                <div class="mb-3">
+                                                    <label for="crear_nombre" class="form-label fw-semibold">Nombre en el Biométrico <span class="text-danger">*</span></label>
+                                                    <input type="text" class="form-control" id="crear_nombre" name="nombre"
+                                                           maxlength="24" required
+                                                           placeholder="Ej: JUAN PEREZ (máx. 24 caract.)">
+                                                </div>
+
+                                                <div class="mb-3">
+                                                    <label for="crear_rol" class="form-label fw-semibold">Nivel / Rol en el Biométrico</label>
+                                                    <select class="form-select" id="crear_rol" name="rol">
+                                                        <option value="0" selected>Usuario Normal (0)</option>
+                                                        <option value="14">Administrador (14)</option>
+                                                    </select>
+                                                </div>
+
+                                                <div class="row g-2 mb-3">
+                                                    <div class="col-sm-6">
+                                                        <label for="crear_password" class="form-label fw-semibold">Contraseña (Opcional)</label>
+                                                        <input type="text" class="form-control" id="crear_password" name="password"
+                                                               maxlength="8" autocomplete="off"
+                                                               placeholder="Opcional (máx. 8)">
+                                                    </div>
+                                                    <div class="col-sm-6">
+                                                        <label for="crear_cardno" class="form-label fw-semibold">N° Tarjeta (Opcional)</label>
+                                                        <input type="number" class="form-control" id="crear_cardno" name="cardno"
+                                                               min="0" max="4294967295"
+                                                               placeholder="Opcional (ej: 123456)">
+                                                    </div>
+                                                </div>
+
+                                                <div class="alert alert-info py-2 px-3 small mb-3">
+                                                    <i class="fa-solid fa-circle-info me-1"></i>
+                                                    Después de crear el usuario aquí, el trabajador deberá registrar su <strong>huella o rostro</strong> directamente en el reloj físico (<em>Menú &gt; Usuarios &gt; Editar</em>).
+                                                </div>
+
+                                                <div class="mb-4 p-3 bg-warning bg-opacity-10 border border-warning rounded">
+                                                    <label for="crear_clave_acceso" class="form-label fw-semibold mb-1">
+                                                        <i class="fa-solid fa-lock text-warning me-1"></i> Clave de Acceso de Seguridad <span class="text-danger">*</span>
+                                                    </label>
+                                                    <div class="input-group">
+                                                        <input type="password" class="form-control" id="crear_clave_acceso" name="clave_acceso"
+                                                               required autocomplete="off"
+                                                               placeholder="Ingrese la clave global de autorización">
+                                                        <button class="btn btn-outline-secondary" type="button" id="btnToggleClaveCrear" title="Mostrar / Ocultar clave">
+                                                            <i class="fa-solid fa-eye"></i>
+                                                        </button>
+                                                    </div>
+                                                </div>
+
+                                                <button type="submit" id="btnCrearUsuario" class="btn btn-success w-100">
+                                                    <i class="fa-solid fa-user-plus me-1"></i> Crear Usuario en el Biométrico
+                                                </button>
+                                            </form>
+                                        </div>
+                                    </div>
                                 </div>
                             </div>
                         </div>
@@ -445,7 +552,7 @@ document.addEventListener('DOMContentLoaded', function () {
         });
     }
 
-    // Mostrar / ocultar clave de acceso
+    // Mostrar / ocultar clave de acceso (editar)
     const btnToggleClave = document.getElementById('btnToggleClave');
     const inputClave = document.getElementById('clave_acceso');
     if (btnToggleClave && inputClave) {
@@ -453,6 +560,99 @@ document.addEventListener('DOMContentLoaded', function () {
             const esPassword = inputClave.type === 'password';
             inputClave.type = esPassword ? 'text' : 'password';
             this.innerHTML = esPassword ? '<i class="fa-solid fa-eye-slash"></i>' : '<i class="fa-solid fa-eye"></i>';
+        });
+    }
+
+    // Mostrar / ocultar clave de acceso (crear)
+    const btnToggleClaveCrear = document.getElementById('btnToggleClaveCrear');
+    const inputClaveCrear = document.getElementById('crear_clave_acceso');
+    if (btnToggleClaveCrear && inputClaveCrear) {
+        btnToggleClaveCrear.addEventListener('click', function () {
+            const esPassword = inputClaveCrear.type === 'password';
+            inputClaveCrear.type = esPassword ? 'text' : 'password';
+            this.innerHTML = esPassword ? '<i class="fa-solid fa-eye-slash"></i>' : '<i class="fa-solid fa-eye"></i>';
+        });
+    }
+
+    // Envío del formulario de creación de usuario en el biométrico
+    const formCrearUsuario = document.getElementById('formCrearUsuario');
+    if (formCrearUsuario) {
+        formCrearUsuario.addEventListener('submit', function (e) {
+            e.preventDefault();
+
+            const btn = document.getElementById('btnCrearUsuario');
+            const textoOriginal = btn.innerHTML;
+            btn.disabled = true;
+            btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Creando usuario en el biométrico...';
+
+            const cardnoVal = document.getElementById('crear_cardno').value.trim();
+            const payload = {
+                clave_acceso: document.getElementById('crear_clave_acceso').value,
+                userid: document.getElementById('crear_userid').value.trim(),
+                nombre: document.getElementById('crear_nombre').value.trim(),
+                rol: document.getElementById('crear_rol').value,
+                password: document.getElementById('crear_password').value.trim(),
+                cardno: cardnoVal !== '' ? Number(cardnoVal) : null
+            };
+
+            fetch("{{ route('biometrico.usuarios.crear') }}", {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json'
+                },
+                body: JSON.stringify(payload)
+            })
+            .then(async response => {
+                const data = await response.json();
+                return { status: response.status, data };
+            })
+            .then(({ status, data }) => {
+                btn.disabled = false;
+                btn.innerHTML = textoOriginal;
+
+                if (data.ok === 1 || data.success) {
+                    const d = data.datos || {};
+                    const rolTexto = Number(d.rol) === 14 ? 'Administrador (14)' : 'Usuario Normal (0)';
+                    formCrearUsuario.reset();
+
+                    Swal.fire({
+                        icon: 'success',
+                        title: '¡Usuario Creado!',
+                        html: `
+                            <div class="text-start small">
+                                <p class="mb-2">${data.mensaje}</p>
+                                <ul class="list-group mb-2">
+                                    <li class="list-group-item"><strong>UID Interno Asignado:</strong> ${d.uid ?? '-'}</li>
+                                    <li class="list-group-item"><strong>ID / DNI:</strong> <span class="text-success fw-bold">${d.id ?? '-'}</span></li>
+                                    <li class="list-group-item"><strong>Nombre:</strong> <span class="fw-bold">${d.nombre ?? '-'}</span></li>
+                                    <li class="list-group-item"><strong>Rol:</strong> ${rolTexto}</li>
+                                    <li class="list-group-item"><strong>Driver / Protocolo:</strong> ${d.driver ?? '-'} (${d.protocol ?? '-'})</li>
+                                </ul>
+                                <p class="text-muted mb-0"><i class="fa-solid fa-fingerprint me-1"></i> Ahora puede enrolar la huella o rostro en el reloj físico sobre este ID.</p>
+                            </div>
+                        `,
+                        confirmButtonText: 'Aceptar'
+                    });
+                } else {
+                    Swal.fire({
+                        icon: 'error',
+                        title: status === 503 ? 'Sin conexión al biométrico' : 'No se pudo crear el usuario',
+                        text: data.mensaje || 'Verifique los datos e intente nuevamente.',
+                        confirmButtonText: 'Entendido'
+                    });
+                }
+            })
+            .catch(err => {
+                btn.disabled = false;
+                btn.innerHTML = textoOriginal;
+                Swal.fire({
+                    icon: 'error',
+                    title: 'Error de red',
+                    text: 'Ocurrió un problema al procesar la solicitud.',
+                });
+                console.error(err);
+            });
         });
     }
 

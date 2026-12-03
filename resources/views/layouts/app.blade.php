@@ -59,7 +59,7 @@
                     </li>
                     <li class="nav-item">
                         <a class="nav-link {{ request()->routeIs('biometrico.herramientas') ? 'active' : '' }}" href="{{ route('biometrico.herramientas') }}">
-                            <i class="fa-solid fa-screwdriver-wrench me-1"></i>Editar Usuario / Exportar .DAT
+                            <i class="fa-solid fa-screwdriver-wrench me-1"></i>Gestionar Usuarios / Exportar .DAT
                         </a>
                     </li>
                 </ul>

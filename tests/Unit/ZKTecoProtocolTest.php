@@ -109,6 +109,47 @@ class ZKTecoProtocolTest extends TestCase
         $this->assertSame(0, $decoded['users'][0]->cardno);
     }
 
+    public function test_build_set_user_payload_28_bytes_legacy_and_utf8_truncation(): void
+    {
+        $payload28 = ZKTecoProtocol::buildSetUserPayload(
+            uid: 7,
+            userid: '43584972',
+            name: 'MARIA LOPEZ',
+            password: '12345',
+            role: 14,
+            cardno: 555001,
+            recordSize: 28,
+            encoding: 'ISO-8859-1'
+        );
+
+        $this->assertSame(28, strlen($payload28));
+        $decoded28 = ZKTecoProtocol::decodeUserBuffer($payload28, 28);
+        $this->assertCount(1, $decoded28['users']);
+        $this->assertSame(7, $decoded28['users'][0]->uid);
+        $this->assertSame('43584972', $decoded28['users'][0]->userid);
+        $this->assertSame('MARIA LO', $decoded28['users'][0]->name);
+        $this->assertSame(14, $decoded28['users'][0]->role);
+        $this->assertSame(555001, $decoded28['users'][0]->cardno);
+
+        // UTF-8 con tildes/ñ que supera 24 bytes debe truncarse sin romper secuencia multibyte
+        $payloadUtf8 = ZKTecoProtocol::buildSetUserPayload(
+            uid: 8,
+            userid: '70123456',
+            name: 'JOSÉ MARÍA PEÑA NÚÑEZ ÁLVAREZ',
+            password: '',
+            role: 0,
+            cardno: 0,
+            recordSize: 72,
+            encoding: 'UTF-8'
+        );
+
+        $this->assertSame(72, strlen($payloadUtf8));
+        $decodedUtf8 = ZKTecoProtocol::decodeUserBuffer($payloadUtf8, 72);
+        $this->assertCount(1, $decodedUtf8['users']);
+        $this->assertTrue(mb_check_encoding($decodedUtf8['users'][0]->name, 'UTF-8'));
+        $this->assertLessThanOrEqual(24, strlen($decodedUtf8['users'][0]->name));
+    }
+
     public function test_instantiating_marcacion_model_does_not_open_sockets(): void
     {
         // Instanciar 500 modelos Eloquent no debe fallar ni mantener sockets

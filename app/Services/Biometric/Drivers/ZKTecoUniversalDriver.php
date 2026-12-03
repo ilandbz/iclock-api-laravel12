@@ -34,6 +34,9 @@ class ZKTecoUniversalDriver implements BiometricDriverInterface
         private readonly string|int $userPacketMode = 'auto',
         private readonly string $encoding = 'ISO-8859-1',
     ) {
+        if (is_numeric($this->userPacketMode) && in_array((int) $this->userPacketMode, [28, 72], true)) {
+            $this->detectedUserRecordSize = (int) $this->userPacketMode;
+        }
     }
 
     public function __destruct()
@@ -236,6 +239,17 @@ class ZKTecoUniversalDriver implements BiometricDriverInterface
             $this->attendancePacketMode,
             $expectedRecords
         );
+    }
+
+    public function createUser(
+        int $uid,
+        string $userid,
+        string $name,
+        string $password = '',
+        int $role = 0,
+        int $cardno = 0
+    ): bool {
+        return $this->updateUserInPlace($uid, $userid, $name, $password, $role, $cardno);
     }
 
     public function updateUserInPlace(

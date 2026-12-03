@@ -168,6 +168,17 @@ class ZKLibraryLegacyDriver implements BiometricDriverInterface
         return $records;
     }
 
+    public function createUser(
+        int $uid,
+        string $userid,
+        string $name,
+        string $password = '',
+        int $role = 0,
+        int $cardno = 0
+    ): bool {
+        return $this->updateUserInPlace($uid, $userid, $name, $password, $role, $cardno);
+    }
+
     public function updateUserInPlace(
         int $uid,
         string $userid,
@@ -176,18 +187,22 @@ class ZKLibraryLegacyDriver implements BiometricDriverInterface
         int $role = 0,
         int $cardno = 0
     ): bool {
-        if ($this->client === null) {
+        if ($this->client === null || $uid <= 0 || $uid > ZKTecoProtocol::USHRT_MAX) {
             return false;
         }
 
-        $encodedName = ZKTecoProtocol::encodeDeviceString(trim($name), 'ISO-8859-1');
-        $res = $this->client->setUser(
-            $uid,
-            substr(trim($userid), 0, 8),
-            substr($encodedName, 0, 28),
-            $password,
-            $role
+        $payload = ZKTecoProtocol::buildSetUserPayload(
+            uid: $uid,
+            userid: $userid,
+            name: $name,
+            password: $password,
+            role: $role,
+            cardno: $cardno,
+            recordSize: 72,
+            encoding: 'ISO-8859-1'
         );
+
+        $res = $this->client->execCommand(ZKTecoProtocol::CMD_SET_USER, $payload);
 
         return $res !== false;
     }

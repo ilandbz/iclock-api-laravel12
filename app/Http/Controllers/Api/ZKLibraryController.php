@@ -33,6 +33,7 @@ class ZKLibraryController extends Controller
                 'getSerialNumber',
                 'getUsers',
                 'getAttendances',
+                'createUser',
                 'updateUserInPlace',
                 'clearAttendance',
             ],
@@ -52,17 +53,80 @@ class ZKLibraryController extends Controller
             'ok'                 => 1,
             'conectado'          => true,
             'seccion'            => 'herramientas',
-            'titulo'             => 'Gestión de Usuario y Exportación .DAT',
-            'mensaje'            => 'Módulo de actualización de usuarios en el reloj biométrico y generación de archivo _attlog.dat.',
+            'titulo'             => 'Gestión de Usuarios y Exportación .DAT',
+            'mensaje'            => 'Módulo para crear o actualizar usuarios en el reloj biométrico y generar el archivo _attlog.dat.',
             'total_locales'      => $totalLocales,
             'ultima_fecha_local' => $ultimaMarcacionLocal->fecha ?? null,
             'serial_local'       => $serialLocal,
             'id_precargado'      => $request->query('id', ''),
             'nombre_precargado'  => $request->query('nombre', ''),
             'rol_precargado'     => $request->query('rol', '0'),
+            'modo_usuario'       => $request->query('modo', 'editar'),
         ];
 
         return view('info', compact('data'));
+    }
+
+    public function crearUsuario(Request $request)
+    {
+        $validator = Validator::make($request->all(), [
+            'clave_acceso' => 'required|string',
+            'userid'       => ['required', 'string', 'max:9', 'regex:/^[A-Za-z0-9]+$/'],
+            'nombre'       => 'required|string|max:24',
+            'rol'          => 'nullable|integer|in:0,14',
+            'password'     => 'nullable|string|max:8',
+            'cardno'       => 'nullable|integer|min:0|max:4294967295',
+            'uid'          => 'nullable|integer|min:1|max:65535',
+            'device'       => 'nullable|string|max:50',
+        ], [
+            'clave_acceso.required' => 'Debe ingresar la clave de acceso de seguridad.',
+            'userid.required'       => 'El ID/DNI del nuevo usuario es obligatorio.',
+            'userid.max'            => 'El ID/DNI no debe superar los 9 caracteres en el biométrico.',
+            'userid.regex'          => 'El ID/DNI solo debe contener letras o números sin espacios.',
+            'nombre.required'       => 'El nombre del usuario es obligatorio.',
+            'nombre.max'            => 'El nombre en el biométrico soporta hasta 24 caracteres.',
+            'rol.in'                => 'El rol debe ser 0 (Usuario Normal) o 14 (Administrador).',
+            'password.max'          => 'La contraseña del biométrico soporta hasta 8 caracteres.',
+            'cardno.integer'        => 'El número de tarjeta debe ser un entero válido.',
+            'cardno.min'            => 'El número de tarjeta no puede ser negativo.',
+            'uid.integer'           => 'El UID interno debe ser un número entero.',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json([
+                'ok'      => 0,
+                'success' => false,
+                'mensaje' => $validator->errors()->first(),
+                'errores' => $validator->errors(),
+            ], 422);
+        }
+
+        $claveConfigurada = (string) config('zkteco.admin_key', 'admin2026');
+        if (!hash_equals($claveConfigurada, (string) $request->input('clave_acceso'))) {
+            return response()->json([
+                'ok'      => 0,
+                'success' => false,
+                'mensaje' => 'Clave de acceso incorrecta. No está autorizado para crear usuarios.',
+            ], 403);
+        }
+
+        $resultado = $this->syncService->crearUsuarioBiometrico(
+            userid: trim((string) $request->input('userid')),
+            nombre: trim((string) $request->input('nombre')),
+            rol: $request->filled('rol') ? (int) $request->input('rol') : 0,
+            password: (string) ($request->input('password') ?? ''),
+            cardno: $request->filled('cardno') ? (int) $request->input('cardno') : 0,
+            uidPersonalizado: $request->filled('uid') ? (int) $request->input('uid') : null,
+            deviceKey: $request->input('device')
+        );
+
+        return response()->json([
+            'ok'        => $resultado['ok'],
+            'success'   => $resultado['ok'] === 1,
+            'conectado' => $resultado['conectado'] ?? false,
+            'mensaje'   => $resultado['mensaje'],
+            'datos'     => $resultado['datos'] ?? null,
+        ], $resultado['status'] ?? 201);
     }
 
     public function cambiarIdUsuario(Request $request)
